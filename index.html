@@ -31,6 +31,10 @@
     .login-sub { font-size: 13px; color: var(--text3); margin-bottom: 28px; }
     .login-error { background: var(--red-light); border: 0.5px solid var(--red); border-radius: var(--radius); padding: 10px 14px; font-size: 12px; color: #501313; margin-top: 16px; display: none; }
     .login-loading { font-size: 12px; color: var(--text3); margin-top: 16px; display: none; }
+    .login-roles { display: none; margin-top: 18px; text-align: center; }
+    .login-roles p { font-size: 13px; color: var(--text2); margin-bottom: 12px; }
+    .login-rol-btn { width: 100%; background: var(--navy); color: #fff; border: none; border-radius: var(--radius); padding: 11px 16px; font-size: 14px; font-weight: 500; cursor: pointer; font-family: 'DM Sans', sans-serif; margin-bottom: 8px; transition: background 0.15s; }
+    .login-rol-btn:hover { background: var(--navy-mid); }
     #app { display: none; }
     .topbar { background: var(--navy); height: 56px; display: flex; align-items: center; padding: 0 28px; justify-content: space-between; position: sticky; top: 0; z-index: 100; }
     .topbar-left { display: flex; align-items: center; gap: 14px; }
@@ -53,6 +57,8 @@
     .logout-menu.open { display: block; }
     .logout-btn { width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: none; background: transparent; font-size: 12px; color: var(--red); cursor: pointer; border-radius: 6px; font-family: 'DM Sans', sans-serif; }
     .logout-btn:hover { background: var(--red-light); }
+    .rol-switch-btn { width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: none; background: transparent; font-size: 12px; color: var(--navy); cursor: pointer; border-radius: 6px; font-family: 'DM Sans', sans-serif; white-space: nowrap; }
+    .rol-switch-btn:hover { background: var(--navy-light); }
     .page { display: none; }
     .page.active { display: block; }
     .hero { background: linear-gradient(120deg, var(--navy) 0%, var(--navy-mid) 100%); padding: 32px 28px 28px; display: flex; align-items: center; justify-content: space-between; }
@@ -256,6 +262,7 @@
     </div>
     <div class="login-loading" id="login-loading">Verificando acceso...</div>
     <div class="login-error" id="login-error">⚠️ Tu cuenta no tiene acceso al portal. Contactá al director.</div>
+    <div class="login-roles" id="login-roles"></div>
   </div>
 </div>
 
@@ -278,6 +285,7 @@
       <span class="user-name" id="user-name">Usuario</span>
       <span class="rol-badge" id="rol-badge">-</span>
       <div class="logout-menu" id="logout-menu">
+        <div id="menu-roles"></div>
         <button class="logout-btn" onclick="cerrarSesion()"><i class="ti ti-logout"></i> Cerrar sesión</button>
       </div>
     </div>
@@ -786,6 +794,7 @@
   };
 
   let usuarioActual = null;
+  let rolesDisponibles = []; // todos los roles activos del mail con el que se ingresó
   let alumnosActuales = [];
   let registro = {};
 
@@ -825,16 +834,25 @@
       const data = await res2.json();
 
       if (data.ok) {
-        usuarioActual = {
+        // Un mismo mail puede tener más de un rol (ej: preceptor y docente).
+        const listaRoles = (data.datos.roles && data.datos.roles.length > 0) ? data.datos.roles : [data.datos];
+        rolesDisponibles = listaRoles.map(r => ({
           email,
-          nombre: data.datos.nombre || nombre,
-          apellido: data.datos.apellido || apellido,
-          rol: data.datos.rol,
-          cursos: data.datos.cursos,
-          id_alumno: data.datos.id_alumno || '',
+          nombre: r.nombre || nombre,
+          apellido: r.apellido || apellido,
+          rol: r.rol,
+          cursos: r.cursos,
+          id_alumno: r.id_alumno || '',
           foto
-        };
-        iniciarApp();
+        }));
+
+        if (rolesDisponibles.length === 1) {
+          usuarioActual = rolesDisponibles[0];
+          iniciarApp();
+        } else {
+          loading.style.display = 'none';
+          mostrarSelectorRol();
+        }
       } else {
         loading.style.display = 'none';
         error.style.display = 'block';
@@ -845,6 +863,58 @@
       error.textContent = '⚠️ Error de conexión. Intentá de nuevo.';
       console.error(err);
     }
+  }
+
+  // "docente" -> "Docente"
+  function etiquetaRol(rol) {
+    const r = String(rol || '');
+    return r.charAt(0).toUpperCase() + r.slice(1);
+  }
+
+  // Pantalla "Ingresar como": se muestra solo si el mail tiene más de un rol.
+  function mostrarSelectorRol() {
+    const cont = document.getElementById('login-roles');
+    cont.innerHTML = '<p>Tu cuenta tiene más de un rol. ¿Cómo querés ingresar?</p>' +
+      rolesDisponibles.map((r, i) =>
+        '<button class="login-rol-btn" onclick="elegirRol(' + i + ')">' + etiquetaRol(r.rol) + '</button>'
+      ).join('');
+    cont.style.display = 'block';
+    const botonGoogle = document.querySelector('.g_id_signin');
+    if (botonGoogle) botonGoogle.style.display = 'none';
+  }
+
+  function elegirRol(i) {
+    const elegido = rolesDisponibles[i];
+    if (!elegido) return;
+    usuarioActual = elegido;
+    document.getElementById('login-roles').style.display = 'none';
+    iniciarApp();
+  }
+
+  // Botones "Cambiar a ..." del menú de arriba a la derecha (solo si hay más de un rol).
+  function renderMenuRoles() {
+    const cont = document.getElementById('menu-roles');
+    if (!cont) return;
+    if (rolesDisponibles.length < 2 || !usuarioActual) { cont.innerHTML = ''; return; }
+    cont.innerHTML = rolesDisponibles.map((r, i) =>
+      r.rol === usuarioActual.rol ? '' :
+      '<button class="rol-switch-btn" onclick="event.stopPropagation();cambiarRol(' + i + ')"><i class="ti ti-switch-horizontal"></i> Cambiar a ' + etiquetaRol(r.rol) + '</button>'
+    ).join('');
+  }
+
+  // Cambia de rol sin cerrar sesión: vuelve a armar el portal con los
+  // cursos y el menú del otro rol.
+  function cambiarRol(i) {
+    const nuevo = rolesDisponibles[i];
+    if (!nuevo) return;
+    usuarioActual = nuevo;
+    comAlumnosCache = [];
+    sancAlumnosCache = [];
+    constAlumnosCache = [];
+    document.getElementById('logout-menu').classList.remove('open');
+    iniciarApp();
+    renderPage('inicio');
+    mostrarToast('Ingresaste como ' + etiquetaRol(nuevo.rol), 'ok');
   }
 
   function iniciarApp() {
@@ -862,6 +932,7 @@
     }
     document.getElementById('user-name').textContent = u.nombre + ' ' + u.apellido;
     document.getElementById('rol-badge').textContent = u.rol;
+    renderMenuRoles();
 
     const hora = new Date().getHours();
     const saludo = hora < 12 ? 'Buenos días' : hora < 18 ? 'Buenas tardes' : 'Buenas noches';
@@ -983,9 +1054,16 @@
 
   function cerrarSesion() {
     usuarioActual = null;
+    rolesDisponibles = [];
     document.getElementById('app').style.display = 'none';
     document.getElementById('login-screen').style.display = 'flex';
     document.getElementById('logout-menu').classList.remove('open');
+    // Volver a mostrar el botón de Google y ocultar la elección de rol
+    const rolesBox = document.getElementById('login-roles');
+    if (rolesBox) { rolesBox.style.display = 'none'; rolesBox.innerHTML = ''; }
+    const botonGoogle = document.querySelector('.g_id_signin');
+    if (botonGoogle) botonGoogle.style.display = '';
+    document.getElementById('login-loading').style.display = 'none';
   }
 
   function toggleLogout() {
@@ -2355,7 +2433,24 @@
   // llama distinto, solo hay que corregir la "clave" acá.
   // Los datos del alumno (nombre, DNI, curso) y la fecha NO se piden:
   // los completa el servidor.
-const CAMPOS_CONSTANCIA = {
+
+  // ---- Opciones de ciclo para las constancias de estudio en trámite ----
+  const ETIQUETA_OTRO = 'Otro (escribir a mano)';
+  const RES_CICLO = 'Res. Nº 302/12';
+  const CICLO_BASICO    = { etiqueta: 'Ciclo Básico', valor: 'Escuela Secundaria Ciclo Básico ' + RES_CICLO };
+  const CICLO_SOCIALES  = { etiqueta: 'Orientación Ciencias Sociales', valor: 'Escuela Secundaria Ciclo Orientado en Ciencias Sociales ' + RES_CICLO };
+  const CICLO_ECONOMIA  = { etiqueta: 'Orientación Economía y Administración', valor: 'Escuela Secundaria Ciclo Orientado en Economía y Administración ' + RES_CICLO };
+
+  // Años desde el año en curso hacia atrás hasta 1992 (el colegio secundario
+  // existe desde 1992). Se arma con la fecha de hoy: crece sola cada año.
+  function opcionesCicloLectivo() {
+    const actual = new Date().getFullYear();
+    const lista = [];
+    for (let a = actual; a >= 1992; a--) lista.push(String(a));
+    return lista;
+  }
+
+  const CAMPOS_CONSTANCIA = {
     alumno_regular: {
       label: 'Alumno Regular',
       campos: [
@@ -2382,21 +2477,27 @@ const CAMPOS_CONSTANCIA = {
     analitico_completo: {
       label: 'Certificado Analítico en Trámite — Completo (1° a 6°)',
       campos: [
+        { clave: 'ciclo_texto', label: 'Ciclo', tipo: 'select', opciones: [CICLO_SOCIALES, CICLO_ECONOMIA], permiteOtro: true, placeholder: 'Escribí el ciclo completo, con su resolución...' },
+        // La clave "ciclo_lectivo" pisa al año automático que completa el servidor.
+        { clave: 'ciclo_lectivo', label: 'Ciclo lectivo', tipo: 'select', opciones: opcionesCicloLectivo() },
         { clave: 'materias_adeuda', label: 'Materias que adeuda', tipo: 'text', opcional: true, valorVacio: 'Ninguna', placeholder: 'Separadas por coma. Dejar vacío si no adeuda ninguna.' }
       ]
     },
     analitico_parcial: {
       label: 'Certificado Analítico en Trámite — Parcial (año puntual)',
       campos: [
-        { clave: 'anio_curso', label: 'Año cursado', tipo: 'select', opciones: ['1°', '2°', '3°', '4°', '5°', '6°'] },
+        { clave: 'anio_curso', label: 'Año cursado', tipo: 'select', opciones: ['1°', '2°', '3°', '4°', '5°', '6°'], recalculaCiclo: true },
+        { clave: 'ciclo_texto', label: 'Ciclo', tipo: 'select', opciones: [CICLO_BASICO, CICLO_SOCIALES, CICLO_ECONOMIA], permiteOtro: true, placeholder: 'Escribí el ciclo completo, con su resolución...' },
+        { clave: 'ciclo_lectivo', label: 'Ciclo lectivo', tipo: 'select', opciones: opcionesCicloLectivo() },
         { clave: 'materias_adeuda', label: 'Materias que adeuda', tipo: 'text', opcional: true, valorVacio: 'Ninguna', placeholder: 'Separadas por coma. Dejar vacío si no adeuda ninguna.' }
       ]
     },
     solicitud_pase: {
       label: 'Solicitud de Pase (BORRADOR)',
       campos: [
+        // El Doc trae el texto "solicita/concede" ya formateado: el servidor lo reemplaza por esta opción.
+        { clave: 'accion_pase', label: 'Acción', tipo: 'select', opciones: ['solicita', 'concede'] },
         { clave: 'establecimiento_destino', label: 'Institución de destino', tipo: 'text', placeholder: 'Nombre de la escuela a la que se pasa' },
-        { clave: 'motivo_pase', label: 'Motivo', tipo: 'textarea', placeholder: 'Motivo del pase...' },
         { clave: 'materias_adeuda', label: 'Pases pendientes / materias adeudadas', tipo: 'text', opcional: true, valorVacio: 'Ninguna', placeholder: 'Separadas por coma. Dejar vacío si no hay.' }
       ]
     }
@@ -2405,6 +2506,40 @@ const CAMPOS_CONSTANCIA = {
   let constAlumnosCache = [];        // cache de alumnos para búsqueda
   let constResultadosBusqueda = [];  // resultados de la última búsqueda (se eligen por posición)
   let constAlumnoSeleccionado = null; // { id, nombre, curso }
+
+  // Las opciones de un select pueden ser textos simples o { etiqueta, valor }.
+  // Si el campo permite "Otro", se suma esa opción al final (valor null = se escribe a mano).
+  function normalizarOpciones(c) {
+    const base = (c.opciones || []).map(o => typeof o === 'string' ? { etiqueta: o, valor: o } : o);
+    if (c.permiteOtro) base.push({ etiqueta: ETIQUETA_OTRO, valor: null });
+    return base;
+  }
+
+  // Ciclo sugerido: en el parcial, 1° a 3° = Básico; de 4° a 6° (y en el completo)
+  // según la división del alumno elegido: A y B = Ciencias Sociales, C = Economía y Administración.
+  function cicloSugerido(tipo, anioCursado) {
+    if (tipo === 'analitico_parcial') {
+      const n = parseInt(anioCursado, 10);
+      if (n >= 1 && n <= 3) return CICLO_BASICO;
+    }
+    const curso = constAlumnoSeleccionado ? String(constAlumnoSeleccionado.curso).trim() : '';
+    const division = curso.slice(-1).toUpperCase();
+    if (division === 'C') return CICLO_ECONOMIA;
+    if (division === 'A' || division === 'B') return CICLO_SOCIALES;
+    return null;
+  }
+
+  function aplicarCicloSugerido() {
+    const tipo = document.getElementById('const-tipo').value;
+    if (!tipo) return;
+    const sel = document.getElementById('const-campo-ciclo_texto');
+    if (!sel) return;
+    const anioEl = document.getElementById('const-campo-anio_curso');
+    const sugerida = cicloSugerido(tipo, anioEl ? anioEl.value : '');
+    if (!sugerida) return;
+    sel.value = sugerida.etiqueta;
+    sel.dispatchEvent(new Event('change'));
+  }
 
   function inicializarConstancias() {
     const sel = document.getElementById('const-tipo');
@@ -2462,6 +2597,7 @@ const CAMPOS_CONSTANCIA = {
     document.getElementById('const-resultados-alumno').innerHTML = '';
     document.getElementById('const-preview').style.display = 'block';
     document.getElementById('const-preview-texto').textContent = nombre + ' · ' + a.curso;
+    aplicarCicloSugerido(); // si ya había un tipo elegido, actualiza el ciclo sugerido
   }
 
   // Arma los campos variables del tipo elegido (y los vacía si no hay tipo).
@@ -2484,9 +2620,9 @@ const CAMPOS_CONSTANCIA = {
       if (c.tipo === 'select') {
         input = document.createElement('select');
         input.className = 'com-select';
-        (c.opciones || []).forEach(op => {
+        normalizarOpciones(c).forEach(op => {
           const opt = document.createElement('option');
-          opt.value = op; opt.textContent = op;
+          opt.value = op.etiqueta; opt.textContent = op.etiqueta;
           input.appendChild(opt);
         });
       } else if (c.tipo === 'textarea') {
@@ -2503,12 +2639,33 @@ const CAMPOS_CONSTANCIA = {
       if (c.valorInicial) input.value = c.valorInicial;
       input.id = 'const-campo-' + c.clave;
       wrap.appendChild(input);
+
+      // Opción "Otro": aparece un cuadro de texto para escribir a mano.
+      if (c.permiteOtro) {
+        const otro = document.createElement('input');
+        otro.type = 'text';
+        otro.className = 'com-input';
+        otro.style.marginTop = '6px';
+        otro.style.display = 'none';
+        otro.placeholder = c.placeholder || '';
+        otro.id = 'const-campo-' + c.clave + '-otro';
+        wrap.appendChild(otro);
+        input.addEventListener('change', () => {
+          otro.style.display = input.value === ETIQUETA_OTRO ? 'block' : 'none';
+        });
+      }
+
+      // Al cambiar el año cursado se vuelve a sugerir el ciclo.
+      if (c.recalculaCiclo) input.addEventListener('change', aplicarCicloSugerido);
+
       cont.appendChild(wrap);
     });
 
     if (CAMPOS_CONSTANCIA[tipo].campos.length === 0) {
       cont.innerHTML = '<p style="font-size:12px;color:var(--text2);margin-bottom:14px">Este tipo no requiere datos adicionales.</p>';
     }
+
+    aplicarCicloSugerido();
   }
 
   async function generarConstanciaPDF() {
@@ -2516,12 +2673,28 @@ const CAMPOS_CONSTANCIA = {
     const tipo = document.getElementById('const-tipo').value;
     if (!tipo) { mostrarToast('Seleccioná el tipo de constancia', 'error'); return; }
 
-    // Leer los campos variables del tipo elegido. Los campos opcionales
-    // que queden vacíos se mandan con su valor por defecto ("Ninguna").
+    // Leer los campos variables del tipo elegido. En los desplegables con
+    // { etiqueta, valor } se manda el valor (la frase completa); con "Otro"
+    // se manda lo escrito a mano. Los campos opcionales vacíos van con su
+    // valor por defecto ("Ninguna").
     const campos = {};
     for (const c of CAMPOS_CONSTANCIA[tipo].campos) {
       const el = document.getElementById('const-campo-' + c.clave);
       let val = el ? el.value.trim() : '';
+
+      if (c.tipo === 'select') {
+        const op = normalizarOpciones(c).find(o => o.etiqueta === val);
+        if (op) {
+          if (op.valor === null) {
+            const otroEl = document.getElementById('const-campo-' + c.clave + '-otro');
+            val = otroEl ? otroEl.value.trim() : '';
+            if (!val) { mostrarToast('Escribí a mano el campo: ' + c.label + ' (opción Otro)', 'error'); return; }
+          } else {
+            val = op.valor;
+          }
+        }
+      }
+
       if (!val && c.opcional) val = c.valorVacio || 'Ninguna';
       if (!val) { mostrarToast('Completá el campo: ' + c.label, 'error'); return; }
       campos[c.clave] = val;
